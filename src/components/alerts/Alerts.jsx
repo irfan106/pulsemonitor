@@ -1,349 +1,215 @@
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import {
-  ALERT_COMPARATORS,
-  ALERT_SEVERITIES,
-  ALERT_STORAGE_KEYS,
-  DEFAULT_ALERT_RULES,
-} from '../../constants/alerts';
-import { readJsonStorage, writeJsonStorage } from '../../utils/storage';
+import { Link } from 'react-router-dom';
+import { ALERT_STORAGE_KEYS, DEFAULT_ALERT_RULES } from '../../constants/alerts';
+import { useToast } from '../../hooks/toastContext';
+import { useScope } from '../../hooks/useScope';
+import { useStoredState } from '../../hooks/useStoredState';
+import { formatAgo, formatDateTime, formatMetric } from '../../utils/format';
+import PageHeader from '../ui/PageHeader';
+import Segmented from '../ui/Segmented';
+import SeverityTag from '../ui/SeverityTag';
+import IncidentDetail from './IncidentDetail';
+import RuleDialog from './RuleDialog';
+import RulesTable from './RulesTable';
 
-const GRAPH_LINE_OPTIONS = {
-  'CPU Usage': ['Used', 'Requested', 'Limits'],
-  'Memory Usage': ['Used', 'Requested', 'Limits'],
-  'Network Usage': ['Used', 'Requested', 'Limits'],
-  'Disk IOPS': ['Read', 'Write'],
-};
-
-const getDefaultRuleForm = () => ({
-  name: '',
-  graphName: 'CPU Usage',
-  lineName: 'Used',
-  comparator: '>',
-  threshold: 80,
-  severity: 'warning',
-  cooldownMs: 5 * 60 * 1000,
-  enabled: true,
-});
+const NO_INCIDENTS = [];
+const STATUSES = [
+  { value: 'open', label: 'Open' },
+  { value: 'acknowledged', label: 'Acknowledged' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'all', label: 'All' },
+];
 
 const Alerts = () => {
-  const [searchParams] = useSearchParams();
-  const workspace = searchParams.get('workspace') || 'default';
-  const project = searchParams.get('project') || 'frontend-app';
+  const toast = useToast();
+  const { workspace, project, linkTo } = useScope();
+  const [rules, setRules] = useStoredState(ALERT_STORAGE_KEYS.rules, DEFAULT_ALERT_RULES);
+  const [incidents, setIncidents] = useStoredState(ALERT_STORAGE_KEYS.incidents, NO_INCIDENTS);
+  const [statusFilter, setStatusFilter] = useState('open');
+  const [selectedId, setSelectedId] = useState(null);
+  // null: closed, {}: new rule, a rule: editing it
+  const [editing, setEditing] = useState(null);
 
-  const [rules, setRules] = useState(() =>
-    readJsonStorage(ALERT_STORAGE_KEYS.rules, DEFAULT_ALERT_RULES)
-  );
-  const [incidents, setIncidents] = useState(() =>
-    readJsonStorage(ALERT_STORAGE_KEYS.incidents, [])
-  );
-  const [ruleForm, setRuleForm] = useState(getDefaultRuleForm);
-  const [selectedIncidentId, setSelectedIncidentId] = useState('');
-
-  const persistRules = (next) => {
-    setRules(next);
-    writeJsonStorage(ALERT_STORAGE_KEYS.rules, next);
-  };
-
-  const persistIncidents = (next) => {
-    setIncidents(next);
-    writeJsonStorage(ALERT_STORAGE_KEYS.incidents, next);
-  };
-
-  const scopedIncidents = useMemo(
+  const scoped = useMemo(
     () =>
       incidents
         .filter((item) => item.workspace === workspace && item.project === project)
         .sort((a, b) => b.triggeredAt - a.triggeredAt),
     [incidents, workspace, project]
   );
+  const openIncidents = scoped.filter((item) => item.status === 'open');
+  const listed = statusFilter === 'all' ? scoped : scoped.filter((item) => item.status === statusFilter);
+  // Falls back to the first listed one, but keeps a selection that just changed status.
+  const selected = scoped.find((item) => item.id === selectedId) ?? listed[0];
 
-  const selectedIncident = scopedIncidents.find((item) => item.id === selectedIncidentId);
-
-  const openCount = scopedIncidents.filter((item) => item.status === 'open').length;
-
-  const handleRuleSubmit = (event) => {
-    event.preventDefault();
-    if (!ruleForm.name.trim()) {
-      return;
-    }
-    const next = [
-      ...rules,
-      {
-        id: `rule-${Date.now()}`,
-        ...ruleForm,
-        threshold: Number(ruleForm.threshold),
-        cooldownMs: Number(ruleForm.cooldownMs),
-      },
-    ];
-    persistRules(next);
-    setRuleForm(getDefaultRuleForm());
+  const updateIncident = (id, patch) => {
+    setSelectedId(id);
+    setIncidents((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  const toggleRule = (ruleId) => {
-    persistRules(
-      rules.map((rule) =>
-        rule.id === ruleId ? { ...rule, enabled: !rule.enabled } : rule
+  const acknowledgeAll = () => {
+    const ids = new Set(openIncidents.map((item) => item.id));
+    const now = Date.now();
+    setIncidents((current) =>
+      current.map((item) =>
+        ids.has(item.id) ? { ...item, status: 'acknowledged', acknowledgedAt: now } : item
       )
     );
+    toast(`${ids.size} ${ids.size === 1 ? 'incident' : 'incidents'} acknowledged`, {
+      label: 'Undo',
+      onClick: () =>
+        setIncidents((current) =>
+          current.map((item) =>
+            ids.has(item.id) && item.status === 'acknowledged'
+              ? { ...item, status: 'open', acknowledgedAt: null }
+              : item
+          )
+        ),
+    });
   };
 
-  const updateIncident = (incidentId, patch) => {
-    const next = incidents.map((item) =>
-      item.id === incidentId ? { ...item, ...patch } : item
-    );
-    persistIncidents(next);
+  const saveRule = (values) => {
+    if (editing.id) {
+      setRules((current) =>
+        current.map((item) => (item.id === editing.id ? { ...item, ...values } : item))
+      );
+    } else {
+      setRules((current) => [...current, { id: `rule-${Date.now()}`, enabled: true, ...values }]);
+    }
+    setEditing(null);
+    toast('Rule saved');
   };
 
-  const ruleGraphLines = GRAPH_LINE_OPTIONS[ruleForm.graphName] || ['Used'];
+  const deleteRule = (rule) => {
+    const index = rules.findIndex((item) => item.id === rule.id);
+    setRules((current) => current.filter((item) => item.id !== rule.id));
+    toast(`Deleted "${rule.name}"`, {
+      label: 'Undo',
+      onClick: () =>
+        setRules((current) => [...current.slice(0, index), rule, ...current.slice(index)]),
+    });
+  };
 
   return (
-    <div className="mx-auto mt-4 w-[97%] rounded-[15px] border-2 border-gray-200 bg-white/70">
-      <div className="flex flex-wrap items-center justify-between border-b border-gray-200 px-5 py-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">Alerts & Incidents</h1>
-          <p className="text-sm text-gray-600">
-            Workspace: {workspace} | Project: {project} | {openCount} open incidents
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Link to={`/metrics?${searchParams.toString()}`} className="text-blue-600">
-            Go to Metrics
-          </Link>
-          <Link to={`/logs?${searchParams.toString()}`} className="text-blue-600">
-            Go to Logs
-          </Link>
-        </div>
-      </div>
+    <>
+      <PageHeader title="Alerts" detail={`${openIncidents.length} open in ${project}`}>
+        {openIncidents.length > 1 ? (
+          <button type="button" className="btn" onClick={acknowledgeAll}>
+            Acknowledge all {openIncidents.length}
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-primary" onClick={() => setEditing({})}>
+          New rule
+        </button>
+      </PageHeader>
 
-      <div className="grid gap-6 p-5 lg:grid-cols-[1.1fr_1.4fr_1fr]">
-        <section className="rounded-lg border border-gray-200 bg-white p-4">
-          <h2 className="mb-3 text-lg font-semibold text-gray-800">Create Alert Rule</h2>
-          <form className="space-y-2" onSubmit={handleRuleSubmit}>
-            <input
-              className="w-full rounded border border-gray-300 p-2 text-sm"
-              placeholder="Rule name"
-              value={ruleForm.name}
-              onChange={(event) =>
-                setRuleForm((current) => ({ ...current, name: event.target.value }))
-              }
-            />
-            <select
-              className="w-full rounded border border-gray-300 p-2 text-sm"
-              value={ruleForm.graphName}
-              onChange={(event) =>
-                setRuleForm((current) => ({
-                  ...current,
-                  graphName: event.target.value,
-                  lineName: GRAPH_LINE_OPTIONS[event.target.value][0],
-                }))
-              }
-            >
-              {Object.keys(GRAPH_LINE_OPTIONS).map((graph) => (
-                <option key={graph} value={graph}>
-                  {graph}
-                </option>
-              ))}
-            </select>
-            <select
-              className="w-full rounded border border-gray-300 p-2 text-sm"
-              value={ruleForm.lineName}
-              onChange={(event) =>
-                setRuleForm((current) => ({ ...current, lineName: event.target.value }))
-              }
-            >
-              {ruleGraphLines.map((line) => (
-                <option key={line} value={line}>
-                  {line}
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                className="rounded border border-gray-300 p-2 text-sm"
-                value={ruleForm.comparator}
-                onChange={(event) =>
-                  setRuleForm((current) => ({
-                    ...current,
-                    comparator: event.target.value,
-                  }))
-                }
-              >
-                {ALERT_COMPARATORS.map((operator) => (
-                  <option key={operator} value={operator}>
-                    {operator}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                className="col-span-2 rounded border border-gray-300 p-2 text-sm"
-                value={ruleForm.threshold}
-                onChange={(event) =>
-                  setRuleForm((current) => ({
-                    ...current,
-                    threshold: event.target.value,
-                  }))
-                }
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="grid lg:min-h-[420px] lg:grid-cols-[minmax(0,1fr)_380px]">
+          <section aria-label="Incidents" className="min-w-0">
+            <div className="flex items-center overflow-x-auto px-4 py-3 md:px-6">
+              <Segmented
+                label="Incident status"
+                value={statusFilter}
+                onChange={(value) => {
+                  setStatusFilter(value);
+                  setSelectedId(null);
+                }}
+                options={STATUSES.map(({ value, label }) => {
+                  const count =
+                    value === 'all' ? scoped.length : scoped.filter((item) => item.status === value).length;
+                  return {
+                    value,
+                    label: (
+                      <>
+                        {label} <span className="font-normal">{count}</span>
+                      </>
+                    ),
+                  };
+                })}
               />
             </div>
-            <select
-              className="w-full rounded border border-gray-300 p-2 text-sm"
-              value={ruleForm.severity}
-              onChange={(event) =>
-                setRuleForm((current) => ({ ...current, severity: event.target.value }))
-              }
-            >
-              {ALERT_SEVERITIES.map((severity) => (
-                <option key={severity} value={severity}>
-                  Severity: {severity}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              className="w-full rounded border border-gray-300 p-2 text-sm"
-              value={ruleForm.cooldownMs}
-              onChange={(event) =>
-                setRuleForm((current) => ({
-                  ...current,
-                  cooldownMs: event.target.value,
-                }))
-              }
-              placeholder="Cooldown (ms)"
-            />
-            <button
-              type="submit"
-              className="w-full rounded bg-blue-600 px-3 py-2 text-sm font-semibold text-white"
-            >
-              Add Rule
-            </button>
-          </form>
-        </section>
 
-        <section className="rounded-lg border border-gray-200 bg-white p-4">
-          <h2 className="mb-3 text-lg font-semibold text-gray-800">Alert Rules</h2>
-          <div className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
-            {rules.map((rule) => (
-              <div key={rule.id} className="rounded border border-gray-200 p-3 text-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-gray-800">{rule.name}</p>
-                    <p className="text-gray-600">
-                      {rule.graphName} / {rule.lineName} {rule.comparator} {rule.threshold}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      severity: {rule.severity} | cooldown: {Math.round(rule.cooldownMs / 1000)}s
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className={`rounded px-2 py-1 text-xs font-semibold ${
-                      rule.enabled
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-gray-100 text-gray-700'
-                    }`}
-                    onClick={() => toggleRule(rule.id)}
-                  >
-                    {rule.enabled ? 'Enabled' : 'Disabled'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-gray-200 bg-white p-4">
-          <h2 className="mb-3 text-lg font-semibold text-gray-800">Incidents</h2>
-          <div className="max-h-[210px] space-y-2 overflow-y-auto pr-1">
-            {scopedIncidents.map((incident) => (
-              <button
-                type="button"
-                key={incident.id}
-                onClick={() => setSelectedIncidentId(incident.id)}
-                className={`w-full rounded border p-2 text-left text-sm ${
-                  selectedIncidentId === incident.id
-                    ? 'border-blue-400 bg-blue-50'
-                    : 'border-gray-200'
-                }`}
-              >
-                <p className="font-semibold text-gray-800">{incident.ruleName}</p>
-                <p className="text-xs text-gray-600">
-                  {incident.status} | {new Date(incident.triggeredAt).toLocaleString()}
-                </p>
-              </button>
-            ))}
-            {!scopedIncidents.length ? (
-              <p className="text-sm text-gray-500">No incidents in this scope yet.</p>
-            ) : null}
-          </div>
-
-          <div className="mt-3 rounded border border-gray-200 p-3">
-            {selectedIncident ? (
-              <div className="space-y-2 text-sm">
-                <p className="font-semibold text-gray-800">{selectedIncident.ruleName}</p>
-                <p className="text-gray-600">
-                  {selectedIncident.graphName} / {selectedIncident.lineName}: observed{' '}
-                  {selectedIncident.observedValue} {selectedIncident.comparator}{' '}
-                  {selectedIncident.threshold}
-                </p>
-                <p className="text-xs text-gray-500">
-                  severity: {selectedIncident.severity} | status: {selectedIncident.status}
-                </p>
-                <textarea
-                  className="h-20 w-full rounded border border-gray-300 p-2 text-sm"
-                  value={selectedIncident.notes || ''}
-                  onChange={(event) =>
-                    updateIncident(selectedIncident.id, { notes: event.target.value })
-                  }
-                  placeholder="Incident notes"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800"
-                    onClick={() =>
-                      updateIncident(selectedIncident.id, {
-                        status: 'acknowledged',
-                        acknowledgedAt: Date.now(),
-                      })
-                    }
-                  >
-                    Acknowledge
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800"
-                    onClick={() =>
-                      updateIncident(selectedIncident.id, {
-                        status: 'resolved',
-                        resolvedAt: Date.now(),
-                      })
-                    }
-                  >
-                    Resolve
-                  </button>
-                  <Link
-                    to={`/metrics?${searchParams.toString()}`}
-                    className="rounded bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-800"
-                  >
-                    Open Metrics
-                  </Link>
-                  <Link
-                    to={`/logs?${searchParams.toString()}&focusTs=${selectedIncident.focusTs}`}
-                    className="rounded bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-800"
-                  >
-                    Open Logs
-                  </Link>
-                </div>
-              </div>
+            {listed.length ? (
+              <ul className="max-h-[520px] overflow-y-auto border-t border-line">
+                {listed.map((incident) => {
+                  const isSelected = selected?.id === incident.id;
+                  return (
+                    <li key={incident.id} className="border-b border-line last:border-b-0">
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedId(incident.id)}
+                        className={`grid w-full grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left -outline-offset-2 md:px-6 ${
+                          isSelected ? 'bg-accent-soft' : 'hover:bg-canvas'
+                        }`}
+                      >
+                        <span>
+                          <SeverityTag severity={incident.severity} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold">{incident.ruleName}</span>
+                          <span className="block truncate text-muted">
+                            Reached {formatMetric(incident.graphName, incident.observedValue)}
+                            {incident.notes ? `. ${incident.notes}` : ''}
+                          </span>
+                        </span>
+                        <time
+                          className="text-muted"
+                          dateTime={new Date(incident.triggeredAt).toISOString()}
+                          title={formatDateTime(incident.triggeredAt)}
+                        >
+                          {formatAgo(incident.triggeredAt)}
+                        </time>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             ) : (
-              <p className="text-sm text-gray-500">Select an incident to view details.</p>
+              <p className="border-t border-line px-4 py-12 text-muted md:px-6">
+                {statusFilter === 'open' || statusFilter === 'all'
+                  ? 'Nothing to handle here. Incidents open when a rule matches while the '
+                  : `No ${statusFilter} incidents. New ones open from the `}
+                <Link to={linkTo('/metrics')} className="text-link">
+                  Metrics page
+                </Link>
+                {statusFilter === 'open' || statusFilter === 'all' ? ' is running.' : '.'}
+              </p>
             )}
-          </div>
-        </section>
+          </section>
+
+          <section aria-label="Incident details" className="border-t border-line lg:border-l lg:border-t-0">
+            {selected ? (
+              <IncidentDetail key={selected.id} incident={selected} onUpdate={updateIncident} />
+            ) : (
+              <p className="px-4 py-5 text-muted md:px-6">
+                Select an incident to see its timeline and notes.
+              </p>
+            )}
+          </section>
+        </div>
+
+        <RulesTable
+          rules={rules}
+          onToggle={(rule) =>
+            setRules((current) =>
+              current.map((item) => (item.id === rule.id ? { ...item, enabled: !item.enabled } : item))
+            )
+          }
+          onEdit={setEditing}
+          onDelete={deleteRule}
+          onCreate={() => setEditing({})}
+        />
       </div>
-    </div>
+
+      {editing ? (
+        <RuleDialog
+          rule={editing.id ? editing : null}
+          onSave={saveRule}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </>
   );
 };
 

@@ -1,182 +1,253 @@
-const LOREM_IPSUM_TEXT = `Lorem ipsum dolor sit amet, consectetur adipiscing elit. Mauris sed arcu vel nunc dictum bibendum. In sed leo sit amet est efficitur feugiat vitae ac elit. Proin condimentum ultrices mi sit amet tincidunt. Ut id magna vel nulla convallis porttitor. Fusce semper tellus nibh, sit amet gravida ipsum dapibus sit amet. Nam blandit gravida hendrerit. Proin accumsan, tortor vitae ultricies consectetur, ligula risus sollicitudin ex, facilisis iaculis nulla enim ac purus. Duis egestas dignissim augue, ac ultrices lectus egestas eu. Aliquam vel egestas nibh, et posuere lectus. Aliquam in nunc ante. Nam sed neque risus. Nulla quis risus felis. Mauris dictum neque vel tellus eleifend pulvinar. Proin auctor urna efficitur quam posuere ullamcorper. Praesent accumsan imperdiet auctor.
+// Mock telemetry. Everything is derived from the timestamp and the scope, so the same
+// moment always returns the same data: refreshing a chart slides it instead of redrawing it,
+// and following a chart point into the logs shows lines from that same moment.
 
-Nulla ultricies sed massa non dapibus. Proin pretium aliquam nibh, non volutpat nunc tristique ac. Mauris velit justo, tempor ut faucibus a, sagittis ac orci. Morbi molestie lorem a libero consectetur, quis sollicitudin ligula lacinia. Cras id magna augue. Quisque ornare aliquet hendrerit. Suspendisse vel interdum magna. Nunc pharetra dui ut gravida sollicitudin. Nam enim sapien, sodales sed venenatis quis, aliquam vel nibh. Suspendisse nec massa quis mi euismod consectetur. Vestibulum tempor erat finibus sem suscipit luctus. Donec convallis mi magna, at viverra augue facilisis ut. Fusce a iaculis lacus. Nulla id eleifend quam, nec dignissim leo. Donec pellentesque nunc non metus elementum feugiat.
+const DEFAULT_SCOPE = { workspace: 'default', project: 'frontend-app' };
 
-Curabitur sit amet iaculis quam. In sit amet massa id nulla egestas condimentum in a ante. Pellentesque sit amet lacus eget lorem varius condimentum quis pellentesque neque. Etiam non sapien vitae purus volutpat ultricies non eu metus. Aliquam non porttitor nulla. Duis tincidunt enim quis purus congue, eu ornare ipsum venenatis. Mauris ullamcorper turpis sit amet ultricies blandit. Ut consequat nibh sed dolor dapibus, a malesuada ante iaculis. Nam pharetra turpis sapien, nec pellentesque mauris faucibus in. Nam pulvinar, massa non condimentum euismod, augue augue congue dui, vitae porta ante nibh ac dolor. Praesent et malesuada velit. Aenean vel imperdiet ante. Vivamus scelerisque, nisl auctor malesuada volutpat, purus felis blandit nibh, nec lobortis felis leo non diam. Vivamus at lacus urna. Vivamus sit amet elit mattis, rhoncus erat at, mattis enim. Pellentesque arcu diam, congue vitae felis id, vestibulum vestibulum tellus.
-
-Curabitur consectetur justo in enim malesuada, in varius ipsum vehicula. Sed scelerisque, felis ut mattis ornare, est odio interdum arcu, eu ultrices ipsum tortor et arcu. Aliquam erat volutpat. Praesent sit amet posuere est, in aliquam metus. Sed bibendum hendrerit lacus vitae luctus. Vivamus sem risus, fringilla ut aliquet ut, ullamcorper sed elit. Phasellus at elementum nisi. Pellentesque gravida, turpis id molestie lacinia, elit justo consectetur neque, sit amet pretium dolor purus quis enim. Nunc non purus sit amet enim finibus dignissim. Donec lobortis, nibh in viverra varius, lectus lorem facilisis est, vitae fermentum ex dui non justo. Vivamus porta ullamcorper accumsan. Nulla feugiat ipsum a nibh suscipit, eu convallis purus feugiat. Pellentesque suscipit odio ligula, tincidunt blandit sem tincidunt vel. Cras nec finibus felis.
-
-Sed pharetra nibh risus, a placerat urna eleifend nec. Nam sit amet lacus eu sapien pharetra sollicitudin. Sed ultricies viverra pharetra. Nulla bibendum sollicitudin felis a cursus. Quisque vel viverra metus. Nunc laoreet pulvinar sollicitudin. Cras dapibus lobortis magna, vitae iaculis metus pharetra vitae.
-
-Phasellus ante quam, efficitur eu ante eu, pharetra suscipit nisl. Aliquam porttitor, risus ac sodales dignissim, leo nisi bibendum leo, sed imperdiet purus massa vitae turpis. Quisque at nisl lacus. Aenean elementum ut ipsum at suscipit. Donec in nunc sit amet neque pulvinar auctor. Suspendisse non vulputate nisl. Morbi faucibus aliquet nulla, commodo consectetur est tempor et.
-
-Vestibulum semper, lectus et dignissim pretium, nulla augue interdum nulla, ac consequat purus orci eleifend enim. Donec laoreet mauris consequat neque scelerisque faucibus. Orci varius natoque penatibus et magnis dis parturient montes, nascetur ridiculus mus. Etiam efficitur ex a cursus laoreet. Praesent et ante ac elit pellentesque ullamcorper. Etiam vulputate maximus nunc a accumsan. Vestibulum aliquam elit eu dolor malesuada mattis.
-
-Fusce elementum tortor a leo mollis, eget pretium quam cursus. Quisque sed odio sem. Aenean ac dolor pretium, consectetur nunc vel, sollicitudin est. Phasellus facilisis finibus augue sed vulputate. Cras ornare orci dolor, eget laoreet lacus tempus nec. Ut dapibus libero viverra commodo faucibus. Sed convallis auctor magna vitae pellentesque. Nam tempor quis dolor eget accumsan. Suspendisse potenti. Nunc facilisis lorem enim, non ullamcorper nisl mattis ac. Nam sed hendrerit diam. Cras sed gravida tellus.
-
-Quisque vel lacus a orci maximus efficitur. Praesent volutpat sodales massa a posuere. In blandit, purus eget viverra mollis, elit justo suscipit elit, et rhoncus est magna sit amet lorem. Duis odio metus, euismod eget ornare dignissim, convallis vitae massa. Donec scelerisque dui a eros bibendum, et dapibus quam fringilla. Fusce ac cursus ante, vel cursus libero. Maecenas ut pretium elit. Maecenas dapibus suscipit convallis. Aenean pellentesque porttitor maximus. Etiam varius vehicula leo ut volutpat. Aliquam imperdiet cursus orci et accumsan. Proin et vestibulum quam. Nulla eget libero vestibulum diam venenatis faucibus quis at dui. Nam faucibus ornare dolor in molestie. Integer rhoncus est ante, viverra tempor turpis sodales nec.
-
-Suspendisse cursus maximus felis. Aenean finibus ultrices purus id vestibulum. Donec ut orci tempus, ornare orci non, tempus libero. Cras rutrum quis urna et posuere. Pellentesque aliquet nunc massa, ac ullamcorper odio maximus ut. Phasellus felis nisi, gravida eu commodo vitae, laoreet at neque. Duis consequat in dolor a venenatis. Sed ullamcorper vestibulum magna ut venenatis. Nunc blandit arcu a scelerisque pharetra. Vivamus pellentesque urna eget viverra rhoncus. Nunc sit amet ornare mauris.
-
-Sed cursus, risus sit amet ornare fringilla, nibh erat ullamcorper purus, et auctor dui enim a velit. Etiam a mollis nisl, in semper enim. Maecenas nibh nulla, tincidunt ut consequat eget, eleifend ac lacus. Integer sit amet elit dictum, convallis elit non, posuere dolor. Ut eu erat ut diam dapibus posuere. Cras pulvinar pharetra molestie. Sed quis lectus aliquet, accumsan lectus non, ullamcorper risus. Mauris placerat scelerisque leo ut posuere. Nullam faucibus vehicula nibh, vel congue arcu pellentesque mollis. Donec in vehicula nisi. In lobortis luctus libero at condimentum. Nulla blandit scelerisque mauris.
-
-Aliquam viverra luctus nisl, nec aliquam nibh semper sed. Donec semper, dui ut facilisis semper, eros ligula vulputate ante, quis mollis purus mauris et risus. Nam maximus odio eget fringilla dignissim. Quisque a tincidunt urna, ac sodales massa. Quisque non ornare massa, et aliquam nunc. Fusce nec posuere leo. Integer pellentesque nisi ac enim mattis, vel pretium orci sagittis.
-
-Aliquam ante dui, fermentum interdum odio sit amet, efficitur ultrices ligula. Phasellus vulputate ligula id ligula volutpat congue. Donec sit amet feugiat nulla, a gravida mauris. Quisque consequat, purus rhoncus gravida interdum, ex lectus tristique sem, eu tincidunt sem nulla at felis. Etiam suscipit nec felis non viverra. Praesent gravida ipsum quis porttitor lobortis. Aliquam vulputate malesuada ligula, ac luctus lorem vulputate vel. Nam turpis sem, fringilla non diam eu, faucibus varius tellus. Pellentesque sed tortor enim. Morbi viverra, purus vitae sollicitudin finibus, lorem mi imperdiet odio, gravida ullamcorper massa justo efficitur sapien. Suspendisse vitae ipsum lorem. Nulla facilisi. Vestibulum id eros purus.
-
-Etiam pretium hendrerit tortor, eu eleifend sem consequat ultricies. Vivamus cursus magna ex, at consectetur mi tempor nec. Cras fringilla et odio at euismod. Sed enim nulla, dictum quis suscipit ut, venenatis vel ipsum. Cras in varius orci, ac pretium lacus. Aenean nec nulla bibendum, tincidunt erat id, faucibus lacus. Proin sagittis metus non imperdiet facilisis. Vivamus non nibh tempor, tempus justo non, volutpat mauris. In maximus tincidunt arcu. Nullam ultricies, urna a ultricies vehicula, purus arcu ultricies neque, eu finibus nulla mauris congue ligula. Aenean mattis dui vitae ante tempus volutpat.
-
-Sed mattis dolor at lectus efficitur pulvinar. Suspendisse et orci ullamcorper massa aliquet porta. Nam placerat condimentum arcu at vestibulum. Aliquam maximus at eros vel finibus. Sed et massa sem. Sed commodo consequat ex at malesuada. Nulla ultricies tincidunt sapien, quis semper nisl tincidunt euismod. Curabitur euismod lorem a ex lobortis molestie. Praesent id massa condimentum ligula aliquet condimentum faucibus sed velit. Cras vel hendrerit mi, id pulvinar sem. Nulla a elit eu mi suscipit mattis id sit amet nulla. Nulla facilisi. Vestibulum eleifend eros tortor, fringilla ullamcorper odio feugiat sed.
-
-Aliquam et consectetur ante. Vivamus aliquet neque nec congue tincidunt. Etiam mattis porta viverra. Integer aliquam mauris id turpis mollis vulputate. Mauris et tempor lorem. Cras sed ullamcorper neque. Morbi sem nulla, molestie sed enim id, facilisis venenatis urna. Cras fringilla auctor euismod. Aliquam laoreet ex eget fermentum rhoncus. Suspendisse tempor turpis sit amet urna venenatis, id dapibus purus laoreet. Nulla scelerisque sapien augue, vitae euismod arcu cursus sit amet. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam nec elementum nisl, vitae tincidunt tellus. Vivamus ac enim iaculis, hendrerit risus sit amet, lobortis diam. Nullam porta est aliquam nisi elementum placerat. Phasellus pellentesque, ligula quis tincidunt hendrerit, ipsum dolor tincidunt metus, at scelerisque libero ante vitae risus.
-
-Integer quis ipsum eu risus hendrerit porta nec eget nisi. Praesent consectetur commodo sem, a posuere magna euismod nec. Aenean non ornare sapien. Cras in ultricies massa. Etiam tortor ante, maximus vitae rhoncus non, vehicula in erat.`;
-
-const getRandomLog = () => {
-  const randomIndex = Math.floor(Math.random() * (LOREM_IPSUM_TEXT.length - 50));
-  const logLength = 50 + Math.floor(Math.random() * 700);
-  return LOREM_IPSUM_TEXT.slice(randomIndex, randomIndex + logLength);
+const hashText = (text) => {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  }
+  return hash >>> 0;
 };
+
+// Repeatable pseudo-random number in [0, 1) for a seed and an integer.
+const randomAt = (seed, n) => {
+  let h = Math.imul(seed ^ n, 2654435761);
+  h = Math.imul(h ^ (h >>> 15), 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 3266489917);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+
+const smoothNoise = (seed, x) => {
+  const i = Math.floor(x);
+  const f = x - i;
+  const eased = f * f * (3 - 2 * f);
+  return randomAt(seed, i) * (1 - eased) + randomAt(seed, i + 1) * eased;
+};
+
+const OCTAVES = [
+  { period: 45 * 60000, weight: 0.4 },
+  { period: 11 * 60000, weight: 0.3 },
+  { period: 150000, weight: 0.16 },
+  { period: 25000, weight: 0.09 },
+  { period: 7000, weight: 0.05 },
+];
+
+// Load-like curve in [0, 1]: slow drift with short bursts on top.
+const loadAt = (seed, ts) => {
+  const total = OCTAVES.reduce(
+    (sum, { period, weight }, i) => sum + weight * smoothNoise(seed + i * 101, ts / period),
+    0
+  );
+  return Math.min(1, Math.max(0, (total - 0.5) * 1.9 + 0.5));
+};
+
+const seedFor = (scope, name) =>
+  hashText(`${scope.workspace}/${scope.project}/${name}`);
+
+/* ---------------------------------- Logs ---------------------------------- */
+
+const PROJECT_DETAILS = {
+  'frontend-app': {
+    routes: ['/', '/products', '/products/4821', '/cart', '/checkout', '/account/orders'],
+    services: ['payments-api', 'catalog', 'session-store'],
+    tables: ['sessions', 'products'],
+    jobs: ['sitemap-refresh', 'image-cache-warmup'],
+  },
+  'payments-api': {
+    routes: ['/v1/charges', '/v1/refunds', '/v1/customers', '/v1/webhooks', '/v1/payouts'],
+    services: ['card-gateway', 'ledger', 'fraud-check'],
+    tables: ['charges', 'ledger_entries', 'refunds'],
+    jobs: ['settle-payouts', 'retry-webhooks'],
+  },
+  'analytics-worker': {
+    routes: ['/ingest', '/ingest/batch', '/reports/daily', '/healthz'],
+    services: ['event-queue', 'warehouse', 'object-store'],
+    tables: ['events_raw', 'daily_rollup'],
+    jobs: ['daily-rollup', 'compact-partitions'],
+  },
+};
+
+const SLOT_MS = 1200;
+
+const buildMessage = (level, project, rand) => {
+  const details = PROJECT_DETAILS[project] || PROJECT_DETAILS['frontend-app'];
+  const pick = (list, n) => list[Math.floor(rand(n) * list.length)];
+  const between = (min, max, n) => Math.round(min + rand(n) * (max - min));
+  const route = pick(details.routes, 11);
+  const service = pick(details.services, 12);
+  const table = pick(details.tables, 13);
+  const acceptsPost = /cart|checkout|v1|ingest/.test(route);
+  const method = acceptsPost && rand(14) > 0.5 ? 'POST' : 'GET';
+
+  const templates = {
+    error: [
+      () => `${method} ${route} 503 in ${between(3000, 5200, 20)}ms: ${service} timed out`,
+      () =>
+        `${method} ${route} 500 in ${between(20, 180, 20)}ms\nTypeError: Cannot read properties of undefined (reading 'items')\n    at buildResponse (/app/dist/handlers/response.js:118:22)\n    at async handle (/app/dist/server.js:64:5)`,
+      () => `Connection to ${service} refused after 3 attempts`,
+    ],
+    warn: [
+      () => `Slow query on ${table}: ${between(520, 1900, 20)}ms, budget is 500ms`,
+      () => `Retrying request to ${service}, attempt ${between(2, 3, 20)} of 3`,
+      () => `${method} ${route} 429 in ${between(2, 9, 20)}ms: rate limit reached for client ${between(1000, 9999, 21)}`,
+    ],
+    info: [
+      () => `${method} ${route} 200 in ${between(12, 240, 20)}ms`,
+      () => `${method} ${route} 200 in ${between(12, 240, 20)}ms`,
+      () => `GET ${route} 304 in ${between(3, 20, 20)}ms`,
+      () => `Job ${pick(details.jobs, 20)} finished in ${between(2, 48, 21)}s`,
+    ],
+    debug: [
+      () => `Took connection from ${table} pool, ${between(3, 18, 20)} of 20 in use`,
+      () => `Cache miss for ${route}, reading from ${service}`,
+    ],
+  };
+  return pick(templates[level], 10)();
+};
+
+const getSlotLogs = (scope, seed, cpuSeed, slot) => {
+  const load = loadAt(cpuSeed, slot * SLOT_MS);
+  const roll = randomAt(seed, slot);
+  let count = 1;
+  if (roll < 0.25) count = 0;
+  else if (load > 0.7 && roll > 0.5) count = 2;
+
+  return Array.from({ length: count }, (_, i) => {
+    const lineSeed = hashText(`${seed}:${slot}:${i}`);
+    const rand = (n) => randomAt(lineSeed, n);
+    const errorShare = 0.008 + load * load * 0.05;
+    const levelRoll = rand(1);
+    let level = 'info';
+    if (levelRoll < errorShare) level = 'error';
+    else if (levelRoll < errorShare * 3.5) level = 'warn';
+    else if (levelRoll > 0.78) level = 'debug';
+
+    return {
+      id: `${slot}-${i}`,
+      timestamp: Math.floor((slot + (i + rand(2)) / count) * SLOT_MS),
+      level,
+      source: `${scope.project}-${1 + Math.floor(rand(3) * 3)}`,
+      message: buildMessage(level, scope.project, rand),
+    };
+  });
+};
+
+const getLogsBetween = ({ startTs, endTs, limit, scope }) => {
+  const seed = seedFor(scope, 'logs');
+  const cpuSeed = seedFor(scope, 'CPU Usage/Used');
+  const firstSlot = Math.floor(startTs / SLOT_MS);
+  const logs = [];
+  for (let slot = Math.floor(endTs / SLOT_MS); slot >= firstSlot && logs.length < limit; slot -= 1) {
+    getSlotLogs(scope, seed, cpuSeed, slot)
+      .reverse()
+      .forEach((log) => {
+        if (log.timestamp >= startTs && log.timestamp <= endTs) logs.push(log);
+      });
+  }
+  return logs.slice(0, limit);
+};
+
+const respond = (getValue) =>
+  new Promise((resolve) => {
+    setTimeout(() => resolve(getValue()), 200 + Math.random() * 500);
+  });
 
 export class MimicLogs {
   /**
-   *
-   * @param {number} startTs
-   * @param {number} endTs
-   * @param {number} limit
-   * @returns {Promise<{timestamp: number; message: string}[]>}
+   * Newest first: up to `limit` lines between startTs and endTs.
+   * @returns {Promise<{id: string; timestamp: number; level: string; source: string; message: string}[]>}
    */
-  static fetchPreviousLogs({ startTs, endTs, limit }) {
-    return new Promise((resolve) => {
-      const delay = 250 + Math.random() * 2750;
-      const randomPastTs = Math.max(
-        endTs - (600000 + Math.random() * 1000 * 60 * 60 * 6),
-        startTs
-      );
-
-      const gap = Math.floor((endTs - randomPastTs) / limit);
-      const logs = Array.from({ length: limit }).map((_, i) => ({
-        timestamp: endTs - (i ? i * gap : 1),
-        message: getRandomLog(),
-      }));
-      setTimeout(() => resolve(logs), delay);
-    });
+  static fetchPreviousLogs({ startTs, endTs, limit, scope = DEFAULT_SCOPE }) {
+    return respond(() => getLogsBetween({ startTs, endTs, limit, scope }));
   }
 
-  static subscribeToLiveLogs(callback) {
-    let timeout;
-    const generateNextLog = () => {
-      const nextLog = { timestamp: Date.now(), message: getRandomLog() };
-      callback(nextLog);
-      timeout = setTimeout(generateNextLog, 10 + Math.random() * 1990);
-    };
-    timeout = setTimeout(generateNextLog, 10 + Math.random() * 1990);
-
-    return () => clearTimeout(timeout);
+  /** Calls back once per line written after `since`. Returns an unsubscribe function. */
+  static subscribeToLiveLogs(callback, { scope = DEFAULT_SCOPE, since = Date.now() } = {}) {
+    let lastTs = since;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const logs = getLogsBetween({ startTs: lastTs + 1, endTs: now, limit: 500, scope });
+      lastTs = now;
+      logs.reverse().forEach(callback);
+    }, 400);
+    return () => clearInterval(interval);
   }
 }
 
-const timeWindowsList = [
-  60 * 5,
-  60 * 15,
-  60 * 30,
-  60 * 60,
-  60 * 60 * 3,
-  60 * 60 * 6,
-  60 * 60 * 12,
-  60 * 60 * 24,
-  60 * 60 * 24 * 2,
-  60 * 60 * 24 * 7,
-  60 * 60 * 24 * 30,
+/* --------------------------------- Metrics -------------------------------- */
+
+const STEP_BY_WINDOW = [
+  [60 * 5, 1],
+  [60 * 15, 5],
+  [60 * 30, 15],
+  [60 * 60, 30],
+  [60 * 60 * 3, 60],
+  [60 * 60 * 6, 300],
+  [60 * 60 * 12, 600],
+  [60 * 60 * 24, 900],
+  [60 * 60 * 24 * 2, 1800],
+  [60 * 60 * 24 * 7, 3600],
+  [60 * 60 * 24 * 30, 21600],
 ];
-const timeWindowToStepSizeMap = {
-  [60 * 5]: 1,
-  [60 * 15]: 5,
-  [60 * 30]: 15,
-  [60 * 60]: 30,
-  [60 * 60 * 3]: 60,
-  [60 * 60 * 6]: 300,
-  [60 * 60 * 12]: 600,
-  [60 * 60 * 24]: 900,
-  [60 * 60 * 24 * 2]: 1800,
-  [60 * 60 * 24 * 7]: 3600,
-  [60 * 60 * 24 * 30]: 21600,
-};
+
 const getStepSize = (startTs, endTs) => {
-  const timeDiff = endTs - startTs;
-  const matched =
-    timeWindowsList.find((v) => v * 1000 > timeDiff) ||
-    timeWindowsList[timeWindowsList.length - 1];
-  const stepSize = timeWindowToStepSizeMap[matched];
-
-  return stepSize;
-};
-const normaliseTime = (timestamp, step) => {
-  const utcOffsetSeconds = new Date().getTimezoneOffset() * 60;
-  return timestamp - ((timestamp - utcOffsetSeconds * 1000) % (step * 1000));
+  const seconds = (endTs - startTs) / 1000;
+  const match =
+    STEP_BY_WINDOW.find(([window]) => window > seconds) ||
+    STEP_BY_WINDOW[STEP_BY_WINDOW.length - 1];
+  return match[1];
 };
 
-const populateDataValues = (startTs, endTs, stepSize, min = 0, max = 100) => {
-  const dataValues = [];
-  for (let i = startTs; i <= endTs; i += stepSize * 1000) {
-    dataValues.push({
-      timestamp: i,
-      value: min + Math.floor(Math.random() * (max - min) * 100) / 100,
-    });
-  }
-  return dataValues;
+const SHAPES = {
+  // Actual consumption.
+  load: loadAt,
+  // Requests change in steps, when something scales up or down.
+  steps: (seed, ts) => randomAt(seed, Math.floor(ts / (14 * 60000))),
+  // Limits are configuration, so they hold still.
+  constant: (seed) => randomAt(seed, 1),
 };
+
+const GRAPH_CONFIG = [
+  { name: 'CPU Usage', peak: 100 },
+  { name: 'Memory Usage', peak: 32768 },
+  { name: 'Network Usage', peak: 512 },
+  {
+    name: 'Disk IOPS',
+    peak: 25,
+    lines: [
+      ['Read', 80, 100, 'load'],
+      ['Write', 10, 60, 'load'],
+    ],
+  },
+];
+
+const RESOURCE_LINES = [
+  ['Limits', 88, 100, 'constant'],
+  ['Requested', 60, 85, 'steps'],
+  ['Used', 10, 60, 'load'],
+];
 
 export class MimicMetrics {
-  static fetchMetrics({ startTs, endTs }) {
-    const stepSize = getStepSize(startTs, endTs);
-    const normalisedStartTs = normaliseTime(startTs, stepSize);
-    const normalisedEndTs = normaliseTime(endTs, stepSize);
+  static fetchMetrics({ startTs, endTs, scope = DEFAULT_SCOPE }) {
+    const stepMs = getStepSize(startTs, endTs) * 1000;
+    const firstTs = Math.ceil(startTs / stepMs) * stepMs;
 
-    const getGraph = (name, linesConfig) => ({
-      name,
-      graphLines: linesConfig.map(([name, min, max]) => ({
+    return respond(() =>
+      GRAPH_CONFIG.map(({ name, peak, lines = RESOURCE_LINES }) => ({
         name,
-        values: populateDataValues(
-          normalisedStartTs,
-          normalisedEndTs,
-          stepSize,
-          min,
-          max
-        ),
-      })),
-    });
-    const getProportionateMinMax = (min, max, newPeak) => [
-      (min * newPeak) / 100,
-      (max * newPeak) / 100,
-    ];
-    return new Promise((resolve) => {
-      const delay = 250 + Math.random() * 2750;
-      setTimeout(
-        () =>
-          resolve([
-            getGraph("CPU Usage", [
-              ["Limits", 80, 100],
-              ["Requested", 40, 85],
-              ["Used", 10, 60],
-            ]),
-            getGraph("Memory Usage", [
-              ["Limits", ...getProportionateMinMax(80, 100, 32768)],
-              ["Requested", ...getProportionateMinMax(40, 85, 32768)],
-              ["Used", ...getProportionateMinMax(10, 60, 32768)],
-            ]),
-            getGraph("Network Usage", [
-              ["Limits", ...getProportionateMinMax(80, 100, 512)],
-              ["Requested", ...getProportionateMinMax(40, 85, 512)],
-              ["Used", ...getProportionateMinMax(10, 60, 512)],
-            ]),
-            getGraph("Disk IOPS", [
-              ["Read", ...getProportionateMinMax(80, 100, 25)],
-              ["Write", ...getProportionateMinMax(10, 60, 25)],
-            ]),
-          ]),
-        delay
-      );
-    });
+        graphLines: lines.map(([lineName, min, max, shape]) => {
+          const seed = seedFor(scope, `${name}/${lineName}`);
+          const values = [];
+          for (let ts = firstTs; ts <= endTs; ts += stepMs) {
+            const percent = min + (max - min) * SHAPES[shape](seed, ts);
+            values.push({ timestamp: ts, value: Math.round(percent * peak) / 100 });
+          }
+          return { name: lineName, values };
+        }),
+      }))
+    );
   }
 }

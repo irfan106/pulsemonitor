@@ -1,293 +1,246 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Line } from 'react-chartjs-2';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Chart from 'chart.js/auto';
+import { Link, useNavigate } from 'react-router-dom';
 import { MimicMetrics } from '../../api/api-mimic';
-import {
-  ALERT_STORAGE_KEYS,
-  DEFAULT_ALERT_RULES,
-} from '../../constants/alerts';
-import {
-  DEFAULT_REFRESH_INTERVAL_MS,
-  DEFAULT_TIME_RANGE_SECONDS,
-} from '../../constants/timeRanges';
+import { ALERT_STORAGE_KEYS, DEFAULT_ALERT_RULES } from '../../constants/alerts';
+import { REFRESH_INTERVAL_OPTIONS } from '../../constants/timeRanges';
+import { useToast } from '../../hooks/toastContext';
+import { useScope } from '../../hooks/useScope';
+import { useStoredState } from '../../hooks/useStoredState';
 import { evaluateAlertRules } from '../../utils/alertsEngine';
-import { exportAsCsv, exportAsJson } from '../../utils/export';
-import { readJsonStorage, writeJsonStorage } from '../../utils/storage';
+import { formatAgo, formatTime } from '../../utils/format';
+import { getGraphRows } from '../../utils/metricsStats';
+import { readJsonStorage } from '../../utils/storage';
+import ExportButtons from '../ui/ExportButtons';
+import Icon from '../ui/Icon';
+import PageHeader from '../ui/PageHeader';
+import RangePicker from '../ui/RangePicker';
+import MetricChart from './MetricChart';
+import MetricsSummary from './MetricsSummary';
 
-const getColor = (name) => {
-  switch (name) {
-    case 'Used':
-    case 'Write':
-      return 'rgb(220, 38, 38)';
-    case 'Requested':
-    case 'Read':
-      return 'rgb(37, 99, 235)';
-    case 'Limits':
-      return 'rgb(22, 163, 74)';
-    default:
-      return 'rgb(75, 85, 99)';
-  }
-};
+Chart.defaults.font.family = '"Public Sans Variable", system-ui, sans-serif';
 
-const getGraphRows = (graph) => {
-  const rows = [];
-  graph.graphLines.forEach((line) => {
-    line.values.forEach((value) => {
-      rows.push({
-        graph: graph.name,
-        line: line.name,
-        timestamp: value.timestamp,
-        isoTime: new Date(value.timestamp).toISOString(),
-        value: value.value,
-      });
-    });
-  });
-  return rows;
-};
-
-const getAnomalyCount = (graph) =>
-  graph.graphLines.reduce((count, line) => {
-    const maxValue = Math.max(...line.values.map((item) => item.value));
-    if (!Number.isFinite(maxValue) || maxValue === 0) {
-      return count;
-    }
-    return (
-      count + line.values.filter((item) => item.value >= maxValue * 0.9).length
-    );
-  }, 0);
+const NO_INCIDENTS = [];
+const MAX_STORED_INCIDENTS = 300;
 
 const Metrics = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const toast = useToast();
+  const { workspace, project, rangeSeconds, refreshMs, setParams, linkTo } = useScope();
+  const [rules] = useStoredState(ALERT_STORAGE_KEYS.rules, DEFAULT_ALERT_RULES);
+  const [incidents, setIncidents] = useStoredState(ALERT_STORAGE_KEYS.incidents, NO_INCIDENTS);
+
   const [metricsData, setMetricsData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [windowRange, setWindowRange] = useState({ fromTs: 0, toTs: 0 });
-  const [notifications, setNotifications] = useState([]);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [isFetching, setIsFetching] = useState(true);
+  const [hasFailed, setHasFailed] = useState(false);
+  const [hoverIndex, setHoverIndex] = useState(null);
+  const [showPeaks, setShowPeaks] = useState(false);
+  const [expandedGraph, setExpandedGraph] = useState(null);
+  const latestRequest = useRef(0);
 
-  const rangeSeconds = Number(searchParams.get('range') || DEFAULT_TIME_RANGE_SECONDS);
-  const refreshIntervalMs = Number(
-    searchParams.get('refresh') || DEFAULT_REFRESH_INTERVAL_MS
-  );
-  const workspace = searchParams.get('workspace') || 'default';
-  const project = searchParams.get('project') || 'frontend-app';
   const fetchData = useCallback(async () => {
+    latestRequest.current += 1;
+    const request = latestRequest.current;
+    setIsFetching(true);
     try {
-      setLoading(true);
-      setErrorMessage('');
       const endTs = Date.now();
-      const startTs = endTs - rangeSeconds * 1000;
-      const data = await MimicMetrics.fetchMetrics({ startTs, endTs });
-      setMetricsData(data);
-      setWindowRange({ fromTs: startTs, toTs: endTs });
+      const data = await MimicMetrics.fetchMetrics({
+        startTs: endTs - rangeSeconds * 1000,
+        endTs,
+        scope: { workspace, project },
+      });
+      // The range or project changed while this was loading, so a newer request owns the page.
+      if (request !== latestRequest.current) return;
 
-      const rules = readJsonStorage(ALERT_STORAGE_KEYS.rules, DEFAULT_ALERT_RULES);
-      const existingIncidents = readJsonStorage(ALERT_STORAGE_KEYS.incidents, []);
-      const freshIncidents = evaluateAlertRules({
+      setMetricsData(data);
+      setUpdatedAt(endTs);
+      setHasFailed(false);
+      setHoverIndex(null);
+
+      const triggered = evaluateAlertRules({
         metricsData: data,
-        rules,
-        incidents: existingIncidents,
+        rules: readJsonStorage(ALERT_STORAGE_KEYS.rules, DEFAULT_ALERT_RULES),
+        incidents: readJsonStorage(ALERT_STORAGE_KEYS.incidents, NO_INCIDENTS),
         nowTs: endTs,
         workspace,
         project,
       });
-      if (freshIncidents.length) {
-        const merged = [...freshIncidents, ...existingIncidents];
-        writeJsonStorage(ALERT_STORAGE_KEYS.incidents, merged);
-        setNotifications((current) =>
-          [...freshIncidents, ...current].slice(0, 6)
+      if (triggered.length) {
+        setIncidents((current) => [...triggered, ...current].slice(0, MAX_STORED_INCIDENTS));
+        toast(
+          triggered.length === 1
+            ? `New incident: ${triggered[0].ruleName}`
+            : `${triggered.length} new incidents`
         );
       }
     } catch (error) {
-      setErrorMessage('Failed to fetch metrics.');
+      if (request === latestRequest.current) setHasFailed(true);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setIsFetching(false);
     }
-  }, [project, rangeSeconds, workspace]);
+  }, [project, rangeSeconds, setIncidents, toast, workspace]);
 
   useEffect(() => {
-    Chart.defaults.animation = false;
-  }, []);
-
-  useEffect(() => {
+    // Never show one project's charts under another project's name.
+    setMetricsData([]);
     fetchData();
+    return () => {
+      latestRequest.current += 1;
+    };
   }, [fetchData]);
 
   useEffect(() => {
-    if (!refreshIntervalMs) {
-      return undefined;
-    }
-    const interval = setInterval(fetchData, refreshIntervalMs);
+    if (!refreshMs) return undefined;
+    const interval = setInterval(fetchData, refreshMs);
     return () => clearInterval(interval);
-  }, [fetchData, refreshIntervalMs]);
+  }, [fetchData, refreshMs]);
 
-  const exportRows = useMemo(
-    () => metricsData.flatMap((graph) => getGraphRows(graph)),
-    [metricsData]
+  const scopedIncidents = useMemo(
+    () => incidents.filter((item) => item.workspace === workspace && item.project === project),
+    [incidents, project, workspace]
+  );
+  const openIncidents = scopedIncidents.filter((item) => item.status === 'open');
+
+  // Stable per-graph lists, so hovering one chart does not rebuild the others.
+  const marksByGraph = useMemo(
+    () =>
+      Object.fromEntries(
+        metricsData.map(({ name }) => [
+          name,
+          {
+            rules: rules.filter((rule) => rule.enabled && rule.graphName === name),
+            incidents: scopedIncidents.filter((item) => item.graphName === name),
+          },
+        ])
+      ),
+    [metricsData, rules, scopedIncidents]
   );
 
-  const chartWindowLabel =
-    windowRange.fromTs && windowRange.toTs
-      ? `${new Date(windowRange.fromTs).toLocaleString()} -> ${new Date(
-          windowRange.toTs
-        ).toLocaleString()}`
-      : 'Loading time range...';
+  const openLogsAt = useCallback(
+    (timestamp) => navigate(linkTo('/logs', { focusTs: timestamp })),
+    [linkTo, navigate]
+  );
+  const toggleExpand = useCallback(
+    (name) => setExpandedGraph((current) => (current === name ? null : name)),
+    []
+  );
 
-  const handleChartClick = (graph, elementIndex, datasetIndex) => {
-    const selectedLine = graph.graphLines[datasetIndex];
-    const selectedPoint = selectedLine?.values[elementIndex];
-    if (!selectedPoint) {
-      return;
-    }
-    const next = new URLSearchParams(searchParams);
-    next.set('focusTs', String(selectedPoint.timestamp));
-    navigate(`/logs?${next.toString()}`);
-  };
+  const visibleGraphs = expandedGraph
+    ? metricsData.filter((graph) => graph.name === expandedGraph)
+    : metricsData;
 
   return (
-    <div>
-      <div className="container mx-auto mt-4 w-[97%] rounded-[15px] border border-gray-200 bg-white/75 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between border-b-2 border-gray-200 bg-white px-5 py-3">
-          <div>
-            <div className="text-[30px] font-bold">Metrics</div>
-            <div className="text-[15px] font-semibold text-gray-600">{chartWindowLabel}</div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/alerts?${searchParams.toString()}`} className="text-blue-500">
-              Go to Alerts
-            </Link>
-            <Link to={`/logs?${searchParams.toString()}`} className="text-blue-500">
-              Go to Logs
-            </Link>
-            <button
-              type="button"
-              onClick={() => exportAsCsv(exportRows, 'metrics-export.csv')}
-              className="rounded border border-gray-300 px-2 py-1 text-sm"
-            >
-              Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => exportAsJson(exportRows, 'metrics-export.json')}
-              className="rounded border border-gray-300 px-2 py-1 text-sm"
-            >
-              Export JSON
-            </button>
-          </div>
+    <>
+      <PageHeader title="Metrics" detail={updatedAt ? `Updated ${formatTime(updatedAt)}` : 'Loading'}>
+        <RangePicker />
+        <div className="flex">
+          <select
+            aria-label="Refresh interval"
+            className="field w-40 rounded-r-none"
+            value={refreshMs}
+            onChange={(event) => setParams({ refresh: event.target.value })}
+          >
+            {REFRESH_INTERVAL_OPTIONS.map((option) => (
+              <option key={option.ms} value={option.ms}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn -ml-px rounded-l-none px-2"
+            aria-label="Refresh now"
+            title="Refresh now"
+            disabled={isFetching}
+            onClick={fetchData}
+          >
+            <Icon name="refresh" />
+          </button>
         </div>
-        <div className="container mx-auto w-[95%] py-8">
-          {notifications.length ? (
-            <div className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              {notifications[0].severity.toUpperCase()}: {notifications[0].ruleName} triggered at{' '}
-              {new Date(notifications[0].triggeredAt).toLocaleTimeString()} for{' '}
-              {notifications[0].workspace}/{notifications[0].project}
-            </div>
-          ) : null}
-          {loading ? <p>Loading metrics...</p> : null}
-          {errorMessage ? <p className="text-red-600">{errorMessage}</p> : null}
-          {!loading ? (
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-              {metricsData.map((graph) => {
-                const anomalyCount = getAnomalyCount(graph);
-                const labels =
-                  graph.graphLines[0]?.values.map((entry) =>
-                    new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                    })
-                  ) || [];
+        <ExportButtons
+          fileName={`metrics-${project}`}
+          getRows={() => metricsData.flatMap(getGraphRows)}
+          disabled={!metricsData.length}
+        />
+      </PageHeader>
 
-                return (
-                  <div
-                    key={graph.name}
-                    className="rounded-[8px] border-2 border-gray-200 bg-white p-3"
-                  >
-                    <div className="mb-4 ml-4 flex items-center gap-2">
-                      <h2 className="text-lg font-[600] text-gray-500">{graph.name}</h2>
-                      <span className="rounded bg-red-100 px-2 py-0.5 text-xs text-red-700">
-                        {anomalyCount} anomalies
-                      </span>
-                    </div>
-                    <div className="h-[320px]">
-                      <Line
-                        data={{
-                          labels,
-                          datasets: graph.graphLines.map((line) => {
-                            const maxValue = Math.max(
-                              ...line.values.map((item) => item.value)
-                            );
-                            return {
-                              label: line.name,
-                              data: line.values.map((item) => item.value),
-                              fill: graph.name === 'Disk IOPS',
-                              borderColor: getColor(line.name),
-                              backgroundColor: `${getColor(line.name)}33`,
-                              tension: 0.15,
-                              borderWidth: 2,
-                              pointRadius: line.values.map((item) =>
-                                item.value >= maxValue * 0.9 ? 3 : 0
-                              ),
-                              pointHoverRadius: 4,
-                            };
-                          }),
-                        }}
-                        options={{
-                          responsive: true,
-                          maintainAspectRatio: false,
-                          onClick: (_, elements) => {
-                            if (!elements?.length) {
-                              return;
-                            }
-                            const { index, datasetIndex } = elements[0];
-                            handleChartClick(graph, index, datasetIndex);
-                          },
-                          scales: {
-                            x: {
-                              ticks: {
-                                maxRotation: 0,
-                                minRotation: 0,
-                                autoSkip: true,
-                              },
-                            },
-                            y: {
-                              position: 'right',
-                            },
-                          },
-                          plugins: {
-                            legend: {
-                              display: true,
-                              position: 'bottom',
-                              labels: {
-                                boxWidth: 7,
-                                boxHeight: 6,
-                              },
-                            },
-                            tooltip: {
-                              callbacks: {
-                                title: (items) => {
-                                  const index = items[0]?.dataIndex ?? 0;
-                                  const timestamp =
-                                    graph.graphLines[0]?.values[index]?.timestamp;
-                                  return timestamp
-                                    ? new Date(timestamp).toLocaleString()
-                                    : '';
-                                },
-                              },
-                            },
-                          },
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line px-4 py-2.5 md:px-6">
+          {openIncidents.length ? (
+            <p>
+              <span className="mr-2 inline-block h-2 w-2 rounded-full bg-critical-mark" />
+              <strong className="font-semibold">
+                {openIncidents.length} open {openIncidents.length === 1 ? 'incident' : 'incidents'}.
+              </strong>{' '}
+              Latest: {openIncidents[0].ruleName}, {formatAgo(openIncidents[0].triggeredAt)}.{' '}
+              <Link to={linkTo('/alerts')} className="text-link">
+                Review incidents
+              </Link>
+            </p>
+          ) : (
+            <p>
+              <span className="mr-2 inline-block h-2 w-2 rounded-full bg-ok-mark" />
+              No open incidents in {project}.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-muted">
+            <span className="hidden xl:inline">Select a point to open its logs</span>
+            <label className="flex cursor-pointer items-center gap-2 hover:text-ink">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-accent"
+                checked={showPeaks}
+                onChange={(event) => setShowPeaks(event.target.checked)}
+              />
+              Mark peaks
+            </label>
+          </div>
         </div>
+
+        {hasFailed ? (
+          <p role="alert" className="flex items-center gap-3 border-b border-line bg-critical-soft px-4 py-2.5 text-critical md:px-6">
+            Metrics did not load.
+            <button type="button" className="font-semibold underline" onClick={fetchData}>
+              Try again
+            </button>
+          </p>
+        ) : null}
+
+        {metricsData.length ? (
+          <>
+            <div className={`grid border-b border-line ${expandedGraph ? '' : 'lg:grid-cols-2'}`}>
+              {visibleGraphs.map((graph, index) => (
+                <MetricChart
+                  key={graph.name}
+                  graph={graph}
+                  rules={marksByGraph[graph.name].rules}
+                  incidents={marksByGraph[graph.name].incidents}
+                  showPeaks={showPeaks}
+                  hoverIndex={hoverIndex}
+                  onHover={setHoverIndex}
+                  onSelect={openLogsAt}
+                  isExpanded={expandedGraph === graph.name}
+                  onToggleExpand={toggleExpand}
+                  className={
+                    expandedGraph
+                      ? ''
+                      : `border-line ${index > 0 ? 'border-t' : ''} ${index === 1 ? 'lg:border-t-0' : ''} ${
+                          index % 2 ? 'lg:border-l' : ''
+                        }`
+                  }
+                />
+              ))}
+            </div>
+            <MetricsSummary metricsData={metricsData} />
+          </>
+        ) : !hasFailed ? (
+          <p role="status" className="px-4 py-24 text-center text-muted">
+            Loading metrics for {project}
+          </p>
+        ) : null}
       </div>
-    </div>
+    </>
   );
 };
 
