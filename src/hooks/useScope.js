@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PROJECTS, WORKSPACES } from '../constants/scope';
 import {
   DEFAULT_REFRESH_INTERVAL_MS,
   DEFAULT_TIME_RANGE_SECONDS,
@@ -12,6 +13,11 @@ const toNumber = (raw, fallback) => {
   const value = Number(raw);
   return raw === null || !Number.isFinite(value) || value < 0 ? fallback : value;
 };
+
+const WORKSPACE_VALUES = WORKSPACES.map(({ value }) => value);
+
+// Links can carry anything, so only known values get through.
+const oneOf = (allowed, raw) => (allowed.includes(raw) ? raw : allowed[0]);
 
 // The URL is the single source of truth for everything shared between pages.
 export const useScope = () => {
@@ -47,8 +53,8 @@ export const useScope = () => {
 
   return useMemo(
     () => ({
-      workspace: searchParams.get('workspace') || 'default',
-      project: searchParams.get('project') || 'frontend-app',
+      workspace: oneOf(WORKSPACE_VALUES, searchParams.get('workspace')),
+      project: oneOf(PROJECTS, searchParams.get('project')),
       rangeSeconds: toNumber(searchParams.get('range'), 0) || DEFAULT_TIME_RANGE_SECONDS,
       refreshMs: toNumber(searchParams.get('refresh'), DEFAULT_REFRESH_INTERVAL_MS),
       isSignedIn: searchParams.get('auth') !== 'off',

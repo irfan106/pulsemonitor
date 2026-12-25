@@ -14,6 +14,13 @@ export const exportAsJson = (payload, fileName) => {
   downloadBlob(JSON.stringify(payload, null, 2), fileName, 'application/json');
 };
 
+// Spreadsheets run text that starts with these characters as a formula, so mark it as text.
+const toCsvCell = (value) => {
+  const text = String(value ?? '');
+  const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 export const exportAsCsv = (rows, fileName) => {
   if (!rows.length) {
     return;
@@ -23,7 +30,7 @@ export const exportAsCsv = (rows, fileName) => {
     headers.join(','),
     ...rows.map((row) =>
       headers
-        .map((header) => `"${String(row[header] ?? '').replace(/"/g, '""')}"`)
+        .map((header) => toCsvCell(row[header]))
         .join(',')
     ),
   ];
